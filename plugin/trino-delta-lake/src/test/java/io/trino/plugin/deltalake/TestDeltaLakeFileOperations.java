@@ -117,7 +117,7 @@ public class TestDeltaLakeFileOperations
     public void testPageIndexReads()
             throws IOException
     {
-        try (TestTable table = new TestTable(getQueryRunner()::execute, "test_page_index_reads", "AS SELECT (x * 7919) % 10000 AS key, x AS data FROM UNNEST(sequence(1, 10000)) t(x)")) {
+        try (TestTable table = new TestTable(getQueryRunner()::execute, "test_page_index_reads", "AS SELECT (x * 7919) % 10000 AS key, x AS data, to_hex(sha256(to_utf8(CAST(x AS varchar)))) AS padding FROM UNNEST(sequence(1, 10000)) t(x)")) {
             String dataFile = (String) computeScalar("SELECT DISTINCT \"$path\" FROM " + table.getName());
             ParquetMetadata metadata = readParquetMetadata(dataFile);
             assertThat(metadata.getBlocks())
@@ -140,13 +140,8 @@ public class TestDeltaLakeFileOperations
                         .filter(span -> dataFile.equals(span.getAttributes().get(FILE_LOCATION)))
                         .map(SpanData::getName)
                         .toList();
-                if (useColumnIndex) {
-                    // Column and offset indexes share one additional range read.
-                    assertThat(reads).containsExactlyInAnyOrder("Input.readTail", "Input.readFully", "Input.readFully");
-                }
-                else {
-                    assertThat(reads).containsExactlyInAnyOrder("Input.readTail", "Input.readFully");
-                }
+                // The footer tail read holds the page indexes, so they add no read
+                assertThat(reads).containsExactlyInAnyOrder("Input.readTail", "Input.readFully");
             }
         }
     }
@@ -161,7 +156,7 @@ public class TestDeltaLakeFileOperations
         try (TestTable table = new TestTable(
                 sql -> getQueryRunner().execute(writeSession, sql),
                 "test_page_index_writer_disabled",
-                "AS SELECT (x * 7919) % 10000 AS key, x AS data FROM UNNEST(sequence(1, 10000)) t(x)")) {
+                "AS SELECT (x * 7919) % 10000 AS key, x AS data, to_hex(sha256(to_utf8(CAST(x AS varchar)))) AS padding FROM UNNEST(sequence(1, 10000)) t(x)")) {
             String dataFile = (String) computeScalar("SELECT DISTINCT \"$path\" FROM " + table.getName());
             ParquetMetadata metadata = readParquetMetadata(dataFile);
             assertThat(metadata.getBlocks())

@@ -332,7 +332,7 @@ public class TestParquetWriter
                 page.deepCopy().setFirst_row_index(page.getFirst_row_index() + 1))) {
             index.getPage_locations().set(1, invalid);
             Util.writeOffsetIndex(index, indexBytes.getOutput());
-            assertThatThrownBy(() -> writer.validate(source))
+            assertThatThrownBy(() -> writer.validate(new TestingParquetDataSource(file, ParquetReaderOptions.defaultOptions())))
                     .isInstanceOf(ParquetCorruptionException.class)
                     .hasMessageContaining("Invalid offset index for column")
                     .hasMessageContaining("at page 1");
@@ -1261,15 +1261,14 @@ public class TestParquetWriter
         List<String> columnNames = ImmutableList.of("column");
         List<Type> types = ImmutableList.of(BIGINT);
         AtomicInteger reads = new AtomicInteger();
-        ParquetDataSource dataSource = new TestingParquetDataSource(
-                writeParquetFile(
-                        ParquetWriterOptions.builder()
-                                .setBloomFilterColumns(ImmutableSet.copyOf(columnNames))
-                                .build(),
-                        types,
-                        columnNames,
-                        generateInputPages(types, 100, shuffle(new Random(42), 2000))),
-                ParquetReaderOptions.defaultOptions())
+        Slice file = writeParquetFile(
+                ParquetWriterOptions.builder()
+                        .setBloomFilterColumns(ImmutableSet.copyOf(columnNames))
+                        .build(),
+                types,
+                columnNames,
+                generateInputPages(types, 100, shuffle(new Random(42), 2000)));
+        ParquetDataSource dataSource = new TestingParquetDataSource(file, ParquetReaderOptions.defaultOptions())
         {
             @Override
             protected void readInternal(long position, byte[] buffer, int bufferOffset, int bufferLength)
@@ -1280,7 +1279,8 @@ public class TestParquetWriter
             }
         };
 
-        ParquetMetadata parquetMetadata = MetadataReader.readFooter(dataSource, Optional.empty());
+        // A separate source, so the tail it keeps does not serve the Bloom filter reads
+        ParquetMetadata parquetMetadata = MetadataReader.readFooter(new TestingParquetDataSource(file, ParquetReaderOptions.defaultOptions()), Optional.empty());
         BlockMetadata block = getOnlyElement(parquetMetadata.getBlocks());
         ColumnChunkMetadata chunkMetadata = getOnlyElement(block.columns());
         assertThat(hasBloomFilter(chunkMetadata)).isTrue();

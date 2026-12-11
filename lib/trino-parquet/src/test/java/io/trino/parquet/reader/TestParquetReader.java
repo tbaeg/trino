@@ -488,6 +488,54 @@ public class TestParquetReader
     }
 
     @Test
+    public void testPageIndexReadFromFooterTail()
+            throws IOException
+    {
+        List<Type> types = ImmutableList.of(BIGINT, BIGINT);
+        List<String> columnNames = ImmutableList.of("key", "data");
+        // Keys are not sorted, so the page index cannot exclude any page
+        Slice file = writeParquetFile(
+                ParquetWriterOptions.builder().build(),
+                types,
+                columnNames,
+                generateInputPages(types, 10_000, LongStream.range(0, 100_000).map(value -> (value * 7919) % 100_000).boxed().toList()));
+        ParquetReaderOptions options = ParquetReaderOptions.defaultOptions();
+        List<DiskRange> reads = new ArrayList<>();
+        ParquetDataSource dataSource = new TestingParquetDataSource(file, options)
+        {
+            @Override
+            protected void readInternal(long position, byte[] buffer, int bufferOffset, int bufferLength)
+                    throws IOException
+            {
+                reads.add(new DiskRange(position, bufferLength));
+                super.readInternal(position, buffer, bufferOffset, bufferLength);
+            }
+        };
+        ParquetMetadata metadata = MetadataReader.readFooter(dataSource, options, Optional.empty(), Optional.empty());
+        long indexOffset = metadata.getBlocks().stream()
+                .flatMap(block -> block.columns().stream())
+                .mapToLong(column -> column.getColumnIndexReference().getOffset())
+                .min()
+                .orElseThrow();
+        assertThat(file.length() - indexOffset).isLessThan(options.getFooterReadSize().toBytes());
+        assertThat(reads).hasSize(1);
+
+        TupleDomain<String> predicate = TupleDomain.withColumnDomains(ImmutableMap.of("key", Domain.create(ValueSet.ofRanges(Range.range(BIGINT, 100L, true, 200L, true)), false)));
+        long rows = 0;
+        try (ParquetReader reader = createParquetReader(dataSource, metadata, options, newSimpleAggregatedMemoryContext(), types, columnNames, predicate)) {
+            for (SourcePage page = reader.nextPage(); page != null; page = reader.nextPage()) {
+                page.getPage();
+                rows += page.getPositionCount();
+            }
+        }
+        assertThat(rows).isEqualTo(100_000);
+        // The footer tail read already holds the page indexes
+        assertThat(reads.subList(1, reads.size()))
+                .isNotEmpty()
+                .allSatisfy(read -> assertThat(read.end()).isLessThanOrEqualTo(indexOffset));
+    }
+
+    @Test
     public void testPageIndexWithDisjuncts()
             throws IOException
     {

@@ -37,6 +37,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.base.Verify.verify;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
+import static io.airlift.slice.Slices.EMPTY_SLICE;
 import static java.lang.Math.min;
 import static java.lang.Math.toIntExact;
 import static java.util.Comparator.comparingLong;
@@ -48,6 +49,8 @@ public abstract class AbstractParquetDataSource
     private final ParquetDataSourceId id;
     private final long estimatedSize;
     private final ParquetReaderOptions options;
+    // Last bytes of the file, kept from the largest tail read
+    private Slice tail = EMPTY_SLICE;
     private long readTimeNanos;
     private long readBytes;
 
@@ -96,6 +99,11 @@ public abstract class AbstractParquetDataSource
     public Slice readTail(int length)
             throws IOException
     {
+        int readSize = toIntExact(min(estimatedSize, length));
+        if (readSize <= tail.length()) {
+            return tail.slice(tail.length() - readSize, readSize);
+        }
+
         long start = System.nanoTime();
 
         Slice tailSlice = readTailInternal(length);
@@ -103,6 +111,7 @@ public abstract class AbstractParquetDataSource
         readTimeNanos += System.nanoTime() - start;
         readBytes += tailSlice.length();
 
+        tail = tailSlice;
         return tailSlice;
     }
 
@@ -118,6 +127,12 @@ public abstract class AbstractParquetDataSource
     private void readFully(long position, byte[] buffer, int bufferOffset, int bufferLength)
             throws IOException
     {
+        long tailOffset = estimatedSize - tail.length();
+        if (position >= tailOffset) {
+            tail.getBytes(toIntExact(position - tailOffset), buffer, bufferOffset, bufferLength);
+            return;
+        }
+
         long start = System.nanoTime();
 
         readInternal(position, buffer, bufferOffset, bufferLength);

@@ -87,7 +87,7 @@ public class TestHiveFileOperations
         try (TestTable table = new TestTable(
                 sql -> getQueryRunner().execute(writeSession, sql),
                 "test_page_index_writer_disabled",
-                "WITH (format = 'PARQUET') AS SELECT (x * 7919) % 10000 AS key, x AS data FROM UNNEST(sequence(1, 10000)) t(x)")) {
+                "WITH (format = 'PARQUET') AS SELECT (x * 7919) % 10000 AS key, x AS data, to_hex(sha256(to_utf8(CAST(x AS varchar)))) AS padding FROM UNNEST(sequence(1, 10000)) t(x)")) {
             String dataFile = (String) computeScalar("SELECT DISTINCT \"$path\" FROM " + table.getName());
             byte[] fileBytes = Files.readAllBytes(Path.of(URI.create(dataFile)));
             ParquetMetadata metadata = MetadataReader.parseFooter(new ParquetDataSourceId(dataFile), fileBytes.length, Slices.wrappedBuffer(fileBytes), Optional.empty(), Optional.empty());
